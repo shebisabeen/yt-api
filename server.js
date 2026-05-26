@@ -51,12 +51,21 @@ app.post('/extract', requireApiKey, async (req, res) => {
             });
         }
 
-        // Use yt-dlp to get the best audio stream URL
-        // -f bestaudio: prefer best audio-only format
-        // -g: print URL only (no download)
-        // --no-playlist: don't process playlists
-        // --no-warnings: suppress warnings
-        const command = `yt-dlp -f "bestaudio[ext=m4a]/bestaudio/best" -g --no-playlist --no-warnings "${url}"`;
+        // Use yt-dlp to get the best audio stream URL.
+        // --extractor-args "youtube:player_client=web" bypasses bot detection
+        // by using the web player client which doesn't require sign-in.
+        // --add-headers sets a realistic browser User-Agent.
+        const command = [
+            'yt-dlp',
+            '-f "bestaudio[ext=m4a]/bestaudio/best"',
+            '-g',
+            '--no-playlist',
+            '--no-warnings',
+            '--extractor-args "youtube:player_client=web,default"',
+            '--add-header "User-Agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"',
+            '--add-header "Accept-Language:en-US,en;q=0.9"',
+            `"${url}"`
+        ].join(' ');
 
         exec(command, {
             maxBuffer: 1024 * 1024 * 10,
