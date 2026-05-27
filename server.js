@@ -3,6 +3,7 @@ const cors = require('cors');
 const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const app = express();
 
@@ -23,8 +24,33 @@ function requireApiKey(req, res, next) {
     next();
 }
 
+/**
+ * Write cookies from YOUTUBE_COOKIES env var to a temp file.
+ * The env var should contain the full Netscape-format cookies.txt content.
+ * Returns the temp file path, or null if no cookies are configured.
+ */
+function writeCookiesToTempFile() {
+    const cookiesContent = process.env.YOUTUBE_COOKIES;
+    if (!cookiesContent) {
+        return null;
+    }
+    try {
+        const tmpPath = path.join(os.tmpdir(), 'yt_cookies.txt');
+        fs.writeFileSync(tmpPath, cookiesContent, 'utf8');
+        return tmpPath;
+    } catch (e) {
+        console.error('Failed to write cookies temp file:', e.message);
+        return null;
+    }
+}
+
 app.get('/', (req, res) => {
-    res.json({ status: 'running', service: 'yt-dlp extraction API' });
+    const hasCookies = !!process.env.YOUTUBE_COOKIES;
+    res.json({
+        status: 'running',
+        service: 'yt-dlp extraction API',
+        cookies_configured: hasCookies
+    });
 });
 
 app.post('/extract', requireApiKey, async (req, res) => {
@@ -39,9 +65,9 @@ app.post('/extract', requireApiKey, async (req, res) => {
             return res.status(400).json({ error: 'Only YouTube URLs are supported' });
         }
 
-        // Build yt-dlp command with po_token + visitor_data workaround
-        // Using tv_embedded client which is less restricted than web client
-        // and doesn't require sign-in for most videos
+        // Write cookies from env var to a temp file for this request
+        const cookiesPath = writeCookiesToTempFile();
+
         const args = [
             'yt-dlp',
             '-f', '"bestaudio[ext=m4a]/bestaudio/best"',
@@ -49,20 +75,19 @@ app.post('/extract', requireApiKey, async (req, res) => {
             '--no-playlist',
             '--no-warnings',
             '--extractor-args', '"youtube:player_client=tv_embedded,web"',
-            '--user-agent', '"Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1"',
         ];
 
-        // If a cookies file exists, use it
-        const cookiesPath = path.join(__dirname, 'cookies.txt');
-        if (fs.existsSync(cookiesPath)) {
+        if (cookiesPath) {
             args.push('--cookies', `"${cookiesPath}"`);
+            console.log('Using cookies from YOUTUBE_COOKIES env var');
+        } else {
+            console.log('No cookies configured, proceeding without authentication');
         }
 
         args.push(`"${url}"`);
 
         const command = args.join(' ');
-
-        console.log('Running:', command);
+        console.log('Running yt-dlp for:', url);
 
         exec(command, {
             maxBuffer: 1024 * 1024 * 10,
@@ -88,19 +113,9 @@ app.post('/extract', requireApiKey, async (req, res) => {
     }
 });
 
-// Endpoint to upload cookies.txt (POST /cookies with raw text body)
-app.post('/cookies', requireApiKey, express.text({ type: '*/*', limit: '2mb' }), (req, res) => {
-    try {
-        const cookiesPath = path.join(__dirname, 'cookies.txt');
-        fs.writeFileSync(cookiesPath, req.body);
-        res.json({ success: true, message: 'Cookies saved' });
-    } catch (e) {
-        res.status(500).json({ error: e.message });
-    }
-});
-
 const PORT = process.env.PORT || 10000;
 
 app.listen(PORT, '0.0.0.0', () => {
     console.log(`yt-dlp extraction API running on port ${PORT}`);
+    console.log(`Cookies configured: ${!!process.env.YOUTUBE_COOKIES}`);
 });
